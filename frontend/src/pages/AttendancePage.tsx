@@ -44,32 +44,64 @@ const EMPTY_ATTENDANCE: AttendanceSummary = {
 
 // Helper to load attendance from any available cache key instantly (0ms delay)
 function loadCachedAttendance(accId?: string, sem = 'SEM -1'): AttendanceSummary | null {
-  if (!accId) return null;
   try {
-    // 1. Exact semester key
-    const semCached = localStorage.getItem(`campustrack_att_${accId}_${sem}`);
-    if (semCached) {
-      const parsed = JSON.parse(semCached);
-      if (parsed?.subjects && parsed.subjects.length > 0) return parsed;
+    const targetId = accId || (() => {
+      try {
+        const stored = localStorage.getItem('campustrack_active_account_id');
+        if (stored) return stored;
+        const u = localStorage.getItem('campustrack_auth_user');
+        if (u) {
+          const parsed = JSON.parse(u);
+          return parsed?.primaryAccount?.id || null;
+        }
+      } catch {}
+      return null;
+    })();
+
+    if (targetId) {
+      // 1. Exact semester key
+      const semCached = localStorage.getItem(`campustrack_att_${targetId}_${sem}`);
+      if (semCached) {
+        const parsed = JSON.parse(semCached);
+        if (parsed?.subjects && parsed.subjects.length > 0) return parsed;
+      }
+      // 2. Generic page cache
+      const pageCached = localStorage.getItem(`campustrack_att_${targetId}`);
+      if (pageCached) {
+        const parsed = JSON.parse(pageCached);
+        if (parsed?.subjects && parsed.subjects.length > 0) return parsed;
+      }
+      // 3. Dashboard cache { data: ..., ts: ... }
+      const dashCached = localStorage.getItem(`att_cache_${targetId}`);
+      if (dashCached) {
+        const parsed = JSON.parse(dashCached);
+        if (parsed?.data?.subjects && parsed.data.subjects.length > 0) return parsed.data;
+        if (parsed?.subjects && parsed.subjects.length > 0) return parsed;
+      }
     }
-    // 2. Generic page cache
-    const pageCached = localStorage.getItem(`campustrack_att_${accId}`);
-    if (pageCached) {
-      const parsed = JSON.parse(pageCached);
-      if (parsed?.subjects && parsed.subjects.length > 0) return parsed;
-    }
-    // 3. Dashboard cache { data: ..., ts: ... }
-    const dashCached = localStorage.getItem(`att_cache_${accId}`);
-    if (dashCached) {
-      const parsed = JSON.parse(dashCached);
-      if (parsed?.data?.subjects && parsed.data.subjects.length > 0) return parsed.data;
-      if (parsed?.subjects && parsed.subjects.length > 0) return parsed;
-    }
+
     // 4. Global generic fallback key
     const globalCached = localStorage.getItem('campustrack_attendance_cache');
     if (globalCached) {
       const parsed = JSON.parse(globalCached);
       if (parsed?.subjects && parsed.subjects.length > 0) return parsed;
+    }
+
+    // 5. Scan localStorage for any att_cache_* key if user has multiple accounts
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && (key.startsWith('att_cache_') || key.startsWith('campustrack_att_'))) {
+        try {
+          const val = localStorage.getItem(key);
+          if (val) {
+            const parsed = JSON.parse(val);
+            const sub = parsed?.data?.subjects || parsed?.subjects;
+            if (Array.isArray(sub) && sub.length > 0) {
+              return parsed?.data || parsed;
+            }
+          }
+        } catch {}
+      }
     }
   } catch {}
   return null;
@@ -243,24 +275,43 @@ export const AttendancePage: React.FC = () => {
       </div>
 
       {hasNoCourses ? (
-        /* Empty / Not Active Semester State */
-        <div className="bg-white rounded-3xl p-8 shadow-sm border border-slate-100 text-center space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 font-bold flex items-center justify-center mx-auto">
-            <AlertTriangle className="w-7 h-7" />
+        isRefreshing ? (
+          /* Connecting / Loading Skeleton when initial fetch is running */
+          <div className="bg-white rounded-3xl p-8 shadow-sm border border-slate-100 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 font-bold flex items-center justify-center mx-auto">
+              <RefreshCw className="w-6 h-6 animate-spin text-indigo-600" />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-base text-slate-900">Loading Attendance Data...</h3>
+              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto leading-relaxed">
+                Connecting to campus server and syncing your latest subject records.
+              </p>
+            </div>
+            <div className="space-y-2 pt-2 max-w-xs mx-auto">
+              <div className="h-2.5 bg-slate-100 rounded-full animate-pulse" />
+              <div className="h-2.5 bg-slate-100 rounded-full animate-pulse w-3/4 mx-auto" />
+            </div>
           </div>
-          <div>
-            <h3 className="font-extrabold text-base text-slate-900">No Active Attendance in {selectedSem}</h3>
-            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto leading-relaxed">
-              You are currently enrolled in <strong>{currentAccount?.semester || 'SEM -1'}</strong>. No lectures or course attendance records are active for {selectedSem} on Juno ERP.
-            </p>
+        ) : (
+          /* Empty / Not Active Semester State */
+          <div className="bg-white rounded-3xl p-8 shadow-sm border border-slate-100 text-center space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 font-bold flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-7 h-7" />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-base text-slate-900">No Active Attendance in {selectedSem}</h3>
+              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto leading-relaxed">
+                You are currently enrolled in <strong>{currentAccount?.semester || 'SEM -1'}</strong>. No lectures or course attendance records are active for {selectedSem} on Juno ERP.
+              </p>
+            </div>
+            <button
+              onClick={() => setSelectedSem('SEM -1')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-black transition-all cursor-pointer"
+            >
+              Switch to Current Semester (SEM -1)
+            </button>
           </div>
-          <button
-            onClick={() => setSelectedSem('SEM -1')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-black transition-all cursor-pointer"
-          >
-            Switch to Current Semester (SEM -1)
-          </button>
-        </div>
+        )
       ) : (
         <>
           {/* Overall Attendance Circular Card matching Screenshot 1 */}

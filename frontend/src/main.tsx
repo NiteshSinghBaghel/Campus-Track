@@ -2,6 +2,11 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.js';
 import './index.css';
+import { api } from './services/api.js';
+
+// Pre-warm backend container immediately on bundle load
+// Reduces perceived cold-start delay for returning users
+api.wakeUpBackend();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js')
