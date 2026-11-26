@@ -853,10 +853,21 @@ export class DYPIUJunoAdapter implements ERPAdapter {
       return false;
     };
 
+    // Check if response indicates attendance is already marked (success state for student)
+    const isAlreadyMarked = (data: any): boolean => {
+      if (!data) return false;
+      const text = (typeof data === 'string' ? data : JSON.stringify(data)).toLowerCase();
+      return text.includes('already marked') ||
+        text.includes('already submitted') ||
+        text.includes('already recorded') ||
+        text.includes('already present');
+    };
+
     // Check if Juno HTML response indicates success (attendance marked)
     const isHtmlSuccess = (body: string): boolean => {
       const lower = body.toLowerCase();
-      return lower.includes('success') ||
+      return isAlreadyMarked(body) ||
+        lower.includes('success') ||
         lower.includes('present') ||
         lower.includes('marked') ||
         lower.includes('attendance') && (lower.includes('recorded') || lower.includes('submitted')) ||
@@ -866,65 +877,95 @@ export class DYPIUJunoAdapter implements ERPAdapter {
     // Check if JSON response body is a success
     const isJsonSuccess = (data: any): boolean => {
       if (!data) return false;
+      if (isAlreadyMarked(data)) return true;
       if (data.success === true) return true;
       const msg = (data.message || data.msg || data.status || '').toString().toLowerCase();
       return msg.includes('success') || msg.includes('present') || msg.includes('marked') || msg.includes('recorded');
     };
 
-    // Check if response body is an error
+    // Check if response body is an error (excluding 'already marked')
     const isBodyError = (data: any): boolean => {
       if (!data) return false;
+      if (isAlreadyMarked(data)) return false; // Already marked is a success condition
       if (typeof data === 'string') {
         const lower = data.toLowerCase();
-        return lower.includes('invalid') || lower.includes('expired') || lower.includes('already marked') || lower.includes('not valid');
+        return lower.includes('invalid') || lower.includes('expired') || lower.includes('not valid') || lower.includes('timed out');
       }
       if (data.success === false || data.error === true) return true;
       const msg = (data.message || data.msg || data.status || '').toString().toLowerCase();
-      return msg.includes('invalid') || msg.includes('expired') || msg.includes('already');
+      return msg.includes('invalid') || msg.includes('expired') || msg.includes('not valid');
     };
 
     // ─── ATTEMPT 1: Direct GET to the exact URL path from QR (most reliable) ───
     // Juno QR contains the full URL: https://erp.dypiu.ac.in/stu_markStudentAttendanceByQR.htm?sessionId=XXX
-    // We strip the base URL and hit the path directly with the student's session cookies
-    try {
-      let path = rawPayload;
-      // If it's a full URL, extract just the path+query
-      if (rawPayload.startsWith('http')) {
-        const urlObj = new URL(rawPayload);
-        path = urlObj.pathname + urlObj.search;
-      }
-
-      console.log(`[DYPIUJunoAdapter] Attempt 1: GET ${path}`);
-      const res1 = await this.api.get(path, {
-        headers: {
-          'Referer': `${this.baseUrl}/stu_myDashBoard.htm`,
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
-        },
-        timeout: 6000,
-        validateStatus: () => true,
-        maxRedirects: 5
-      });
-
-      console.log(`[DYPIUJunoAdapter] Attempt 1 response: ${res1.status}`, typeof res1.data === 'string' ? res1.data.substring(0, 200) : JSON.stringify(res1.data));
-
-      if (checkSessionExpired(res1.status, res1.data)) throw new Error('SESSION_EXPIRED');
-
-      if (res1.status === 200) {
-        const body = typeof res1.data === 'string' ? res1.data : JSON.stringify(res1.data);
-        if (!isBodyError(res1.data)) {
-          // Any 200 that isn't explicitly an error = success (Juno marks and returns HTML page)
-          return {
-            status: 'CONFIRMED',
-            message: 'Attendance marked successfully on DYPIU Juno ERP.',
-            confirmationRef: `DYP-${Date.now()}`,
-            timestamp: new Date().toISOString()
-          };
+    const isFullUrlOrPath = rawPayload.startsWith('http') || rawPayload.includes('stu_mark') || rawPayload.includes('.htm');
+    if (isFullUrlOrPath) {
+      try {
+        let path = rawPayload;
+        // If it's a full URL, extract just the path+query
+        if (rawPayload.startsWith('http')) {
+          const urlObj = new URL(rawPayload);
+          path = urlObj.pathname + urlObj.search;
+        } else if (!path.startsWith('/')) {
+          path = '/' + path;
         }
-        console.warn('[DYPIUJunoAdapter] Attempt 1 body error:', body.substring(0, 200));
+
+        console.log(`[DYPIUJunoAdapter] Attempt 1: GET ${path}`);
+        const res1 = await this.api.get(path, {
+          headers: {
+            'Referer': `${this.baseUrl}/stu_myDashBoard.htm`,
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+          },
+          timeout: 5000,
+          validateStatus: () => true,
+          maxRedirects: 5
+        });
+
+        console.log(`[DYPIUJunoAdapter] Attempt 1 response: ${res1.status}`, typeof res1.data === 'string' ? res1.data.substring(0, 200) : JSON.stringify(res1.data));
+
+        if (checkSessionExpired(res1.status, res1.data)) throw new Error('SESSION_EXPIRED');
+
+        if (res1.status === 200) {
+          const body = typeof res1.data === 'string' ? res1.data : JSON.stringify(res1.data);
+          const lowerBody = body.toLowerCase();
+
+          // 1. Check if already marked (student is present!)
+          if (isAlreadyMarked(body)) {
+            return {
+              status: 'CONFIRMED',
+              message: 'Attendance already marked for this lecture on DYPIU Juno ERP.',
+              confirmationRef: `DYP-${Date.now()}`,
+              timestamp: new Date().toISOString()
+            };
+          }
+
+          // 2. Check if marked successfully or valid response
+          if (!isBodyError(res1.data)) {
+            return {
+              status: 'CONFIRMED',
+              message: 'Attendance marked successfully on DYPIU Juno ERP.',
+              confirmationRef: `DYP-${Date.now()}`,
+              timestamp: new Date().toISOString()
+            };
+          }
+
+          // 3. If Juno gave an explicit expired or invalid session error on this exact QR URL, return directly
+          if (lowerBody.includes('expired') || lowerBody.includes('invalid') || lowerBody.includes('timed out')) {
+            return {
+              status: 'FAILED',
+              message: lowerBody.includes('expired') || lowerBody.includes('timed out')
+                ? 'QR Code session has expired on Juno ERP. Please ask faculty to refresh QR.'
+                : 'Invalid QR Code session on Juno ERP.',
+              timestamp: new Date().toISOString()
+            };
+          }
+
+          console.warn('[DYPIUJunoAdapter] Attempt 1 body notice:', body.substring(0, 200));
+        }
+      } catch (err: any) {
+        if (err?.message === 'SESSION_EXPIRED') throw err;
+        console.warn('[DYPIUJunoAdapter] Attempt 1 error:', err?.message);
       }
-    } catch (err: any) {
-      if (err?.message === 'SESSION_EXPIRED') throw err;
-      console.warn('[DYPIUJunoAdapter] Attempt 1 error:', err?.message);
     }
 
     // ─── ATTEMPT 2: GET stu_markStudentAttendanceByQR.htm with sessionId param ───
@@ -941,13 +982,23 @@ export class DYPIUJunoAdapter implements ERPAdapter {
       console.log(`[DYPIUJunoAdapter] Attempt 2 response: ${res2.status}`);
       if (checkSessionExpired(res2.status, res2.data)) throw new Error('SESSION_EXPIRED');
 
-      if (res2.status === 200 && !isBodyError(res2.data)) {
-        return {
-          status: 'CONFIRMED',
-          message: 'Attendance marked successfully.',
-          confirmationRef: `DYP-${Date.now()}`,
-          timestamp: new Date().toISOString()
-        };
+      if (res2.status === 200) {
+        if (isAlreadyMarked(res2.data)) {
+          return {
+            status: 'CONFIRMED',
+            message: 'Attendance already marked for this lecture on DYPIU Juno ERP.',
+            confirmationRef: `DYP-${Date.now()}`,
+            timestamp: new Date().toISOString()
+          };
+        }
+        if (!isBodyError(res2.data)) {
+          return {
+            status: 'CONFIRMED',
+            message: 'Attendance marked successfully.',
+            confirmationRef: `DYP-${Date.now()}`,
+            timestamp: new Date().toISOString()
+          };
+        }
       }
     } catch (err: any) {
       if (err?.message === 'SESSION_EXPIRED') throw err;
