@@ -42,6 +42,8 @@ const normalizeAccount = (value: unknown, index = 0): StudentAccount => {
     email: typeof account.email === 'string' ? account.email : '',
     program: typeof account.program === 'string' ? account.program : 'Program',
     semester: typeof account.semester === 'string' ? account.semester : 'Current',
+    division: typeof account.division === 'string' && account.division.trim() ? account.division.trim() : undefined,
+    department: typeof account.department === 'string' && account.department.trim() ? account.department.trim() : undefined,
     isPrimary: account.isPrimary === true,
     connectionStatus: validStatuses.includes(account.connectionStatus as StudentAccount['connectionStatus'])
       ? account.connectionStatus as StudentAccount['connectionStatus']

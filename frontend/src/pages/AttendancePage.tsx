@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAccounts } from '../context/AccountContext.js';
 import { api } from '../services/api.js';
 import { AttendanceSummary } from '../types/index.js';
+import { getAccountDivision } from '../utils/accountDisplay.js';
 import { ChevronDown, RefreshCw, Star, AlertTriangle, Calendar, CheckCircle2, XCircle, Clock, ChevronRight } from 'lucide-react';
 import { AttendanceSession, SubjectAttendance } from '../types/index.js';
 
@@ -253,7 +254,9 @@ export const AttendancePage: React.FC = () => {
           {currentAccount?.studentName || 'Student'}
         </span>
         <span className="px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-700 font-extrabold text-[11px] tracking-wide shrink-0">
-          BATCH DIV - {currentAccount?.semester?.toUpperCase().includes('B') ? 'B' : 'A'}
+          {getAccountDivision(currentAccount)
+            ? `BATCH DIV - ${getAccountDivision(currentAccount)}`
+            : (currentAccount?.semester || 'CURRENT')}
         </span>
 
         {/* Live sync status */}

@@ -5,6 +5,8 @@ export interface StudentAccount {
   email: string;
   program: string;
   semester: string;
+  division?: string;
+  department?: string;
   isPrimary: boolean;
   connectionStatus: 'CONNECTED' | 'DISCONNECTED' | 'EXPIRED' | 'ERROR';
   lastSyncedAt?: string;

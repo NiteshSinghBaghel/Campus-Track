@@ -129,10 +129,12 @@ export class DYPIUJunoAdapter implements ERPAdapter {
           headers: { 'Referer': `${this.baseUrl}/stu_myDashBoard.htm` }
         });
         const aiData = safeParseJson(aiRes.data);
-        if (Array.isArray(aiData) && aiData[0]?.AcademicInfo) {
-          academic = aiData[0].AcademicInfo;
+        if (Array.isArray(aiData)) {
+          academic = aiData[0]?.AcademicInfo || aiData[0] || {};
         } else if (aiData?.AcademicInfo) {
           academic = aiData.AcademicInfo;
+        } else if (aiData && typeof aiData === 'object') {
+          academic = aiData;
         }
       } catch (e) {
         if (this.debug) console.warn('[DYPIUJunoAdapter] Academic info fetch failed:', e);
@@ -146,10 +148,75 @@ export class DYPIUJunoAdapter implements ERPAdapter {
         // Ignored
       }
 
+      const normalizeDiv = (raw: unknown): string | undefined => {
+        if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
+        const s = String(raw).trim();
+        if (!s || /^(null|undefined|n\/a|-)$/i.test(s)) return undefined;
+        const match = s.match(/(?:DIV(?:ISION)?|SEC(?:TION)?|BATCH)\s*[-:]?\s*([A-Z0-9]+)/i);
+        if (match?.[1]) return match[1].toUpperCase();
+        if (s.length <= 12) return s.toUpperCase();
+        return s;
+      };
+
       const prn = academic.PRNnumber || academic.rollNo || info.uniqueNumber || info.rollNo || info.prn || 'N/A';
       const studentName = info.fullName || info.studentName || academic.studentName || 'Student';
-      const program = academic.courseWithDepartmentName || academic.courseName || info.programName || 'Engineering';
-      const semester = academic.semesterName || academic.divisionName || info.semester || 'Current';
+      const program =
+        academic.courseWithDepartmentName ||
+        academic.courseName ||
+        academic.programName ||
+        academic.degreeName ||
+        academic.branchName ||
+        info.courseWithDepartmentName ||
+        info.courseName ||
+        info.programName ||
+        info.departmentName ||
+        'Student';
+      const semester =
+        academic.semesterName ||
+        academic.currentSemester ||
+        academic.semName ||
+        info.semesterName ||
+        info.semester ||
+        'Current';
+
+      let division =
+        normalizeDiv(academic.divisionName) ||
+        normalizeDiv(academic.sectionName) ||
+        normalizeDiv(academic.division) ||
+        normalizeDiv(academic.section) ||
+        normalizeDiv(academic.batchName) ||
+        normalizeDiv(academic.className) ||
+        normalizeDiv(academic.batch) ||
+        normalizeDiv(info.divisionName) ||
+        normalizeDiv(info.sectionName) ||
+        normalizeDiv(info.division) ||
+        normalizeDiv(info.section) ||
+        normalizeDiv(info.batchName);
+
+      // Check if semester or program string embeds division/section (e.g. "SEM -1 (DIV - B)")
+      if (!division) {
+        const combined = `${semester} ${program}`;
+        const embedded = combined.match(/(?:DIV(?:ISION)?|SEC(?:TION)?|BATCH)\s*[-:]?\s*([A-Z0-9]+)/i);
+        if (embedded?.[1]) {
+          division = embedded[1].toUpperCase();
+        }
+      }
+
+      // Lightweight fallback: if Juno didn't include division in AcademicInfo/PersonalInfo, check dashboard HTML
+      if (!division) {
+        try {
+          const dashRes = await this.api.get('/stu_myDashBoard.htm', { timeout: 2500 });
+          if (typeof dashRes.data === 'string') {
+            const htmlMatch = dashRes.data.match(/(?:Division|Section|Div)\s*[:\-]\s*<[^>]*>?\s*([A-Z0-9]{1,5})/i)
+              || dashRes.data.match(/(?:Division|Section)\s*[:\-]\s*([A-Z0-9]{1,5})/i);
+            if (htmlMatch?.[1]) {
+              division = htmlMatch[1].toUpperCase();
+            }
+          }
+        } catch {
+          // Non-fatal fallback
+        }
+      }
 
       return {
         studentId: studentId || academic.studentId || info.studentId,
@@ -158,7 +225,8 @@ export class DYPIUJunoAdapter implements ERPAdapter {
         email: info.personalMailId || info.emailId || info.email || '',
         program,
         semester,
-        department: academic.courseWithDepartmentName || info.departmentName,
+        division,
+        department: academic.courseWithDepartmentName || academic.departmentName || info.departmentName,
         avatarUrl: `${this.baseUrl}/getStudentProfileImage.json`
       };
     } catch (err) {
@@ -247,7 +315,7 @@ export class DYPIUJunoAdapter implements ERPAdapter {
               const estAbsent = estTotal - estPresent;
 
               return {
-                subjectCode: item.drilldown || `MCA10${idx + 1}`,
+                subjectCode: item.drilldown || `SUB${idx + 1}`,
                 subjectName: item.name || `Course ${idx + 1}`,
                 facultyName: item.facultyName || 'Staff Member',
                 totalClasses: parseInt(item.totalClass || item.totalLectures || String(estTotal), 10),
@@ -284,7 +352,7 @@ export class DYPIUJunoAdapter implements ERPAdapter {
               const estAbsent = estTotal - estPresent;
 
               return {
-                subjectCode: item.drilldown || `MCA10${idx + 1}`,
+                subjectCode: item.drilldown || `SUB${idx + 1}`,
                 subjectName: item.name || `Course ${idx + 1}`,
                 facultyName: item.facultyName || 'Staff Member',
                 totalClasses: parseInt(item.totalClass || item.totalLectures || String(estTotal), 10),
@@ -388,7 +456,12 @@ export class DYPIUJunoAdapter implements ERPAdapter {
         }
       }
 
-      const cleanDiv = (division || 'A').toUpperCase().replace(/[^A-Z]/g, '') || 'A';
+      const cleanDiv = (division || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const isMcaProgram = (program || '').toUpperCase().includes('MCA');
+      if (!isMcaProgram || (cleanDiv !== 'A' && cleanDiv !== 'B')) {
+        // Do not serve MCA Section A/B fallback timetable to other courses or sections
+        return [];
+      }
       const isDivB = cleanDiv === 'B';
 
       // Official DYPIU MCA SEM-1 Section A Routine as per official Juno allotment (Screenshot verified)

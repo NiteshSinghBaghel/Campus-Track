@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useAccounts } from '../context/AccountContext.js';
 import { api } from '../services/api.js';
-import { TimetableSlot } from '../types/index.js';
+import { StudentAccount, TimetableSlot } from '../types/index.js';
+import { getAccountDivision, getAccountSectionBadge } from '../utils/accountDisplay.js';
 import {
   Calendar as CalendarIcon,
   Clock,
@@ -94,10 +95,14 @@ const MCA_SCHEDULE_DIV_B: Record<number, TimetableSlot[]> = {
   ]
 };
 
-const getScheduleForAccount = (division: string, day: number): TimetableSlot[] => {
-  const isB = division.toUpperCase().includes('B');
-  const map = isB ? MCA_SCHEDULE_DIV_B : MCA_SCHEDULE_DIV_A;
-  return map[day] || [];
+const getScheduleForAccount = (account: StudentAccount | null | undefined, day: number): TimetableSlot[] => {
+  if (!account) return [];
+  const isMca = (account.program || '').toUpperCase().includes('MCA');
+  if (!isMca) return [];
+  const div = getAccountDivision(account);
+  if (div === 'B') return MCA_SCHEDULE_DIV_B[day] || [];
+  if (div === 'A') return MCA_SCHEDULE_DIV_A[day] || [];
+  return [];
 };
 
 const getDayOfWeek = (dateStr: string) => {
@@ -113,7 +118,7 @@ const getDayOfWeek = (dateStr: string) => {
 export const TimetablePage: React.FC = () => {
   const { accounts, activeAccount, primaryAccount, setActiveAccount } = useAccounts();
   const currentAccount = activeAccount || primaryAccount;
-  const currentDiv = currentAccount?.semester || 'A';
+  const currentDiv = getAccountDivision(currentAccount) || '';
 
   // Today formatted as YYYY-MM-DD
   const getTodayISO = () => {
@@ -126,10 +131,10 @@ export const TimetablePage: React.FC = () => {
 
   const [selectedDate, setSelectedDate] = useState<string>(getTodayISO());
 
-  // Instant render: Load schedule mapped to student's division immediately (0ms wait)
+  // Instant render: Load schedule mapped to student's program & division if available
   const [timetable, setTimetable] = useState<TimetableSlot[]>(() => {
     const day = getDayOfWeek(getTodayISO());
-    return getScheduleForAccount(currentDiv, day);
+    return getScheduleForAccount(currentAccount, day);
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,23 +143,25 @@ export const TimetablePage: React.FC = () => {
     const dateToUse = dateStr || selectedDate;
     const day = getDayOfWeek(dateToUse);
 
-    // Update timetable immediately for the selected day according to student allotment (0ms)
-    setTimetable(getScheduleForAccount(currentDiv, day));
+    const instantSlots = getScheduleForAccount(currentAccount, day);
+    setTimetable(instantSlots);
 
     if (!currentAccount?.id) return;
 
+    if (instantSlots.length === 0) setLoading(true);
     api.getTimetable(currentAccount.id, dateToUse)
       .then(data => {
         if (data && data.length > 0) {
           setTimetable(data);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     fetchTimetable(selectedDate);
-  }, [selectedDate, currentAccount?.id, currentDiv]);
+  }, [selectedDate, currentAccount?.id, currentAccount?.program, currentDiv]);
 
   // Date manipulation helpers
   const shiftDate = (days: number) => {
@@ -212,8 +219,8 @@ export const TimetablePage: React.FC = () => {
           <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Academic Timetable</h2>
           <p className="text-sm text-slate-500">
             Schedule for{' '}
-            <strong className="text-slate-800">{primaryAccount?.studentName || 'Student'}</strong>{' '}
-            ({primaryAccount?.prn || 'PRN'} • {primaryAccount?.program || 'MCA'}).
+            <strong className="text-slate-800">{currentAccount?.studentName || 'Student'}</strong>{' '}
+            ({currentAccount?.prn || 'PRN'} • {currentAccount?.program || 'Program'}).
           </p>
         </div>
 
@@ -272,7 +279,7 @@ export const TimetablePage: React.FC = () => {
                   </span>
                 )}
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold">
-                  {currentDiv.includes('B') ? 'DIV - B' : 'DIV - A'}
+                  {getAccountSectionBadge(currentAccount)}
                 </span>
               </div>
               <p className="text-xs text-slate-500">

@@ -75,6 +75,8 @@ export interface ConnectedAccountRecord {
   email: string;
   program: string;
   semester: string;
+  division?: string;
+  department?: string;
   isPrimary: boolean;
   connectionStatus: 'CONNECTED' | 'DISCONNECTED' | 'EXPIRED' | 'ERROR';
   lastSyncedAt?: string;
@@ -257,8 +259,10 @@ class MultiAccountService {
       studentName: params.profile.studentName,
       prn: params.profile.prn || params.username,
       email: params.profile.email || params.username,
-      program: params.profile.program || 'Engineering',
+      program: params.profile.program || 'Student',
       semester: params.profile.semester || 'Current',
+      division: params.profile.division,
+      department: params.profile.department,
       isPrimary: params.isPrimary ?? false,
       connectionStatus: 'CONNECTED',
       lastSyncedAt: new Date().toISOString(),
@@ -384,8 +388,10 @@ class MultiAccountService {
       studentName: profile.studentName,
       prn: profile.prn || params.username,
       email: profile.email || params.username,
-      program: profile.program || 'Engineering',
+      program: profile.program || 'Student',
       semester: profile.semester || 'Current',
+      division: profile.division,
+      department: profile.department,
       isPrimary: params.isPrimary ?? false,
       connectionStatus: 'CONNECTED',
       lastSyncedAt: new Date().toISOString(),
@@ -489,10 +495,13 @@ class MultiAccountService {
 
   async getAccountTimetable(accountId: string, date?: string): Promise<TimetableSlot[]> {
     const account = this.accounts.get(accountId);
-    const program = account?.program || 'MCA';
-    const division = (account?.semester?.match(/DIV\s*-\s*([A-Z])/i)?.[1]) || 'A';
+    const program = account?.program || '';
+    const division =
+      account?.division ||
+      account?.semester?.match(/(?:DIV(?:ISION)?|SEC(?:TION)?|BATCH)\s*[-:]?\s*([A-Z0-9]+)/i)?.[1] ||
+      '';
 
-    const cacheKey = `${accountId}:${date || 'today'}:${division}`;
+    const cacheKey = `${accountId}:${date || 'today'}:${division || 'live'}`;
     const cached = this.timetableCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.slots;

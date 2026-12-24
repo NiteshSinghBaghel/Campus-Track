@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAccounts } from '../context/AccountContext.js';
 import { api } from '../services/api.js';
+import { getAccountDivision } from '../utils/accountDisplay.js';
 import {
   Users,
   Plus,
@@ -137,9 +138,11 @@ export const AccountsPage: React.FC = () => {
                         <span className="font-mono text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded text-[11px] font-bold">
                           {acc.prn}
                         </span>
-                        <span className="text-xs px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold border border-indigo-100/60">
-                          Section: {acc.semester?.toUpperCase().includes('B') ? 'Div B' : 'Div A'}
-                        </span>
+                        {getAccountDivision(acc) && (
+                          <span className="text-xs px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-bold border border-indigo-100/60">
+                            Section: Div {getAccountDivision(acc)}
+                          </span>
+                        )}
                         {acc.semester && (
                           <span className="text-[11px] text-slate-500 font-medium">
                             ({acc.semester})

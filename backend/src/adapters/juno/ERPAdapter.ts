@@ -5,6 +5,7 @@ export interface StudentProfile {
   email: string;
   program?: string;
   semester?: string;
+  division?: string;
   department?: string;
   avatarUrl?: string;
 }

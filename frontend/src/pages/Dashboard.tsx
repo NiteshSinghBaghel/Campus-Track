@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAccounts } from '../context/AccountContext.js';
 import { api } from '../services/api.js';
 import { AttendanceSummary, TimetableSlot } from '../types/index.js';
+import { getAccountSectionBadge } from '../utils/accountDisplay.js';
 import { Link } from 'react-router-dom';
 import {
   Users,
@@ -267,7 +268,7 @@ export const Dashboard: React.FC = () => {
                         </span>
                       )}
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold shrink-0">
-                        {account.semester?.toUpperCase().includes('B') ? 'Div B' : 'Div A'}
+                        {getAccountSectionBadge(account)}
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 font-medium truncate mt-0.5">

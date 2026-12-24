@@ -68,6 +68,24 @@ export const authController = {
         if (profile.studentName && profile.studentName !== 'Student') {
           primaryAcc.studentName = profile.studentName;
         }
+        if (profile.prn && profile.prn !== 'N/A') {
+          primaryAcc.prn = profile.prn;
+        }
+        if (profile.email) {
+          primaryAcc.email = profile.email;
+        }
+        if (profile.program && profile.program !== 'Student') {
+          primaryAcc.program = profile.program;
+        }
+        if (profile.semester && profile.semester !== 'Current') {
+          primaryAcc.semester = profile.semester;
+        }
+        if (profile.division) {
+          primaryAcc.division = profile.division;
+        }
+        if (profile.department) {
+          primaryAcc.department = profile.department;
+        }
         multiAccountService.updateAccount(primaryAcc);
         multiAccountService.setAdapter(primaryAcc.id, adapter);
       }
