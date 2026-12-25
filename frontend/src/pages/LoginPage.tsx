@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAccounts } from '../context/AccountContext.js';
 import { api } from '../services/api.js';
 import { useNavigate } from 'react-router-dom';
+import { usePwaInstall } from '../hooks/usePwaInstall.js';
 import {
   Sparkles,
   Shield,
@@ -15,11 +16,6 @@ import {
   PlusSquare,
   Check
 } from 'lucide-react';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 export const LoginPage: React.FC = () => {
   const { login } = useAccounts();
@@ -47,138 +43,17 @@ export const LoginPage: React.FC = () => {
     return () => clearInterval(interval);
   }, [loading]);
 
-  // PWA Install state
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
-    () => (window as any).__deferredPrompt || null
-  );
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
-  const [showIOSInstructions, setShowIOSInstructions] = useState(false);
-  const [installing, setInstalling] = useState(false);
-
-  useEffect(() => {
-    // Check if already installed
-    if (window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true) {
-      setIsInstalled(true);
-      return;
-    }
-
-    // Detect iOS
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIosDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isIosDevice);
-
-    // If early prompt was already captured
-    if ((window as any).__deferredPrompt) {
-      setDeferredPrompt((window as any).__deferredPrompt);
-    }
-
-    const handlePromptReady = () => {
-      if ((window as any).__deferredPrompt) {
-        setDeferredPrompt((window as any).__deferredPrompt);
-      }
-    };
-
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      (window as any).__deferredPrompt = e;
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      (window as any).__deferredPrompt = null;
-    };
-
-    window.addEventListener('pwa-prompt-ready', handlePromptReady);
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
-
-    // Auto-prompt on first visit (after 1.5 seconds)
-    const hasPromptedBefore = sessionStorage.getItem('pwa_prompted_once');
-    let autoTimer: any = null;
-    if (!hasPromptedBefore) {
-      autoTimer = setTimeout(async () => {
-        const prompt = (window as any).__deferredPrompt;
-        if (prompt) {
-          sessionStorage.setItem('pwa_prompted_once', 'true');
-          try {
-            await prompt.prompt();
-            const choice = await prompt.userChoice;
-            if (choice.outcome === 'accepted') {
-              setIsInstalled(true);
-            }
-            setDeferredPrompt(null);
-            (window as any).__deferredPrompt = null;
-          } catch (e) {
-            console.warn('Auto install prompt:', e);
-          }
-        }
-      }, 1500);
-    }
-
-    return () => {
-      if (autoTimer) clearTimeout(autoTimer);
-      window.removeEventListener('pwa-prompt-ready', handlePromptReady);
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
-    };
-  }, []);
+  // PWA Install state (shared hook; never auto-calls prompt() without user click)
+  const {
+    isInstalled,
+    isIOS,
+    installing,
+    showFallbackGuide,
+    triggerInstall
+  } = usePwaInstall();
 
   const handleInstallClick = async () => {
-    const promptEvent = deferredPrompt || (window as any).__deferredPrompt;
-
-    if (promptEvent) {
-      try {
-        setInstalling(true);
-        await promptEvent.prompt();
-        const choice = await promptEvent.userChoice;
-        if (choice.outcome === 'accepted') {
-          setIsInstalled(true);
-        }
-        setDeferredPrompt(null);
-        (window as any).__deferredPrompt = null;
-      } catch (err) {
-        console.error('Install prompt error:', err);
-      } finally {
-        setInstalling(false);
-      }
-      return;
-    }
-
-    if (isIOS) {
-      setShowIOSInstructions(prev => !prev);
-      return;
-    }
-
-    // If browser hasn't fired beforeinstallprompt yet, wait briefly and trigger if captured
-    setInstalling(true);
-    let attempts = 0;
-    const interval = setInterval(async () => {
-      attempts++;
-      const latePrompt = (window as any).__deferredPrompt;
-      if (latePrompt) {
-        clearInterval(interval);
-        setInstalling(false);
-        try {
-          await latePrompt.prompt();
-          const res = await latePrompt.userChoice;
-          if (res.outcome === 'accepted') {
-            setIsInstalled(true);
-          }
-          (window as any).__deferredPrompt = null;
-          setDeferredPrompt(null);
-        } catch (e) {
-          console.error(e);
-        }
-      } else if (attempts >= 8) {
-        clearInterval(interval);
-        setInstalling(false);
-        // Fallback for browsers without install prompt (do not show annoying alert, show subtle instructions)
-        setShowIOSInstructions(true);
-      }
-    }, 200);
+    await triggerInstall();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -227,7 +102,7 @@ export const LoginPage: React.FC = () => {
           </div>
 
           {/* iOS Safari / Other Browser Instructions Accordion */}
-          {showIOSInstructions && (
+          {showFallbackGuide && (
             <div className="mt-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2 animate-in fade-in">
               {isIOS ? (
                 <>

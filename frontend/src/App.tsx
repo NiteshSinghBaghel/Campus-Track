@@ -8,6 +8,7 @@ import { ScannerPage } from './pages/ScannerPage.js';
 import { AttendancePage } from './pages/AttendancePage.js';
 import { TimetablePage } from './pages/TimetablePage.js';
 import { LoginPage } from './pages/LoginPage.js';
+import { InstallAppModal } from './components/InstallAppModal.js';
 
 const ProtectedLayout: React.FC = () => {
   const { isAuthenticated, loading, accounts } = useAccounts();
@@ -49,6 +50,7 @@ export function App() {
   return (
     <AccountProvider>
       <BrowserRouter>
+        <InstallAppModal />
         <Routes>
           <Route path="/login" element={<LoginRoute />} />
           <Route path="/" element={<ProtectedLayout />}>
