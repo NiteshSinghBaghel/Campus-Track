@@ -441,6 +441,22 @@ class MultiAccountService {
     });
   }
 
+  private async backfillProfileIfNeeded(account: ConnectedAccountRecord, adapter: DYPIUJunoAdapter): Promise<void> {
+    if (account.division && account.program && account.program !== 'Engineering' && account.program !== 'Student') {
+      return;
+    }
+    try {
+      const profile = await adapter.getStudentProfile();
+      if (profile.studentName && profile.studentName !== 'Student') account.studentName = profile.studentName;
+      if (profile.program && profile.program !== 'Student') account.program = profile.program;
+      if (profile.semester && profile.semester !== 'Current') account.semester = profile.semester;
+      if (profile.division) account.division = profile.division;
+      if (profile.department) account.department = profile.department;
+    } catch {
+      // Non-fatal: keep existing profile fields
+    }
+  }
+
   async syncAccountAttendance(accountId: string, termId?: string, forceRefresh = false): Promise<AttendanceSummary> {
     const account = this.accounts.get(accountId);
     if (!account) throw new Error('Account not found');
@@ -454,7 +470,10 @@ class MultiAccountService {
 
     try {
       const adapter = await this.getReadyAdapter(accountId);
-      const summary = await adapter.getAttendance(termId);
+      const [summary] = await Promise.all([
+        adapter.getAttendance(termId),
+        this.backfillProfileIfNeeded(account, adapter)
+      ]);
       account.attendancePercentage = summary.overallPercentage;
       account.lastSyncedAt = summary.lastSyncedAt;
       account.connectionStatus = 'CONNECTED';
@@ -482,6 +501,7 @@ class MultiAccountService {
         .map(async acc => {
           try {
             const adapter = await this.getReadyAdapter(acc.id, false); // validate + re-auth if needed
+            await this.backfillProfileIfNeeded(acc, adapter);
             acc.encryptedSession = encrypt(adapter.exportSessionCookies());
             acc.connectionStatus = 'CONNECTED';
             this.accounts.set(acc.id, acc);

@@ -341,7 +341,9 @@ export const AccountProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const connected = list.filter(a => a.connectionStatus === 'CONNECTED');
     if (connected.length === 0) return;
 
-    connected.forEach(acc => {
+    const needsProfileBackfill = connected.some(a => !a.division);
+
+    const tasks = connected.map(acc =>
       api.getAttendance(acc.id, undefined, true)
         .then(data => {
           if (!data) return;
@@ -358,8 +360,14 @@ export const AccountProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : a
           ));
         })
-        .catch(() => {/* silent — stale cache stays */});
-    });
+        .catch(() => {/* silent — stale cache stays */})
+    );
+
+    if (needsProfileBackfill) {
+      Promise.allSettled(tasks).then(() => {
+        refreshAccounts().catch(() => {});
+      });
+    }
   };
 
   useEffect(() => {
